@@ -1,0 +1,355 @@
+---
+title: "Mental Health in Tech Industry"
+author: "Jessica Vargas"
+date: "2025-04-10"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(ggplot2)
+library(psych)
+library(corrplot)
+library(car)
+library(ggpubr)
+```
+
+# Introduction
+
+Mental health in the workplace has become an increasingly important topic, especially in the tech industry. Long hours, remote isolation, fast-paced environments, and the stigma surrounding mental health can all affect whether someone seeks professional support.
+
+This report uses a real dataset collected by OSMI (Open Sourcing Mental Illness) from over 1,200 tech employees. The original goal was to explore which personal and workplace characteristics influence whether someone has sought mental health treatment — using statistical methods like Chi-square tests, T-tests, ANOVA, and logistic regression.
+
+As the analysis progressed, a deeper insight emerged: while it's useful to know who seeks treatment, it's equally important to understand what workplace conditions might act as barriers or facilitators to getting support.
+
+This evolved the project's goal: not only to identify who seeks treatment, but also to examine how factors like company size, remote work status, mental health benefits, and work interference may affect someone's likelihood to access help — and what that means for employers hoping to support their teams more effectively.
+
+
+# Dataset Overview
+
+The data was collected from over 1,200 tech workers through an online mental health survey conducted by OSMI. The dataset includes demographic information and workplace-related factors such as availability of mental health benefits, company size, and employee treatment status.
+
+# Variables of Interest
+
+| Variable          | Description                             |
+|-------------------|-----------------------------------------|
+| Age               | Respondent's age                        |
+| Gender            | Self-identified gender                  |
+| Family History    | Family history of mental illness        |
+| Work Interference | Impact of mental health on work         |
+| Remote Work       | Whether the person works remotely       |
+| No. of Employees  | Company size                            |
+| Benefits          | Availability of mental health benefits  |
+| Treatment         | Whether the person has sought treatment |
+
+# Packages Used
+
+| Package   | Purpose                          |
+|-----------|----------------------------------|
+| tidyverse | Data cleaning and transformation |
+| ggplot2   | Creating plots and charts        |
+| psych     | Summary statistics               |
+| corrplot  | Visualizing correlation matrices |
+| car       | ANOVA and regression diagnostics |
+| ggpubr    | Publishing-quality plots         |
+
+# Data Cleaning and Preparation
+
+## What steps were taken to clean and prepare the data for analysis?
+
+```{r load-and-clean}
+data <- read.csv("survey.csv", stringsAsFactors = FALSE)
+
+selected <- data %>%
+  select(Gender, Age, family_history, treatment, work_interfere, remote_work, no_employees, benefits) %>%
+  filter(Age >= 18 & Age <= 100) %>%
+  mutate(
+    treatment_binary = ifelse(treatment == "Yes", 1, 0),
+    family_history_binary = ifelse(family_history == "Yes", 1, 0),
+    Gender_clean = case_when(
+     str_detect(tolower(Gender), '^(m|mail|maile|make|mal|male|male (cis)|male leaning androgynous|male-ish|malr|man|msle|cis male|cis man|guy (-ish) ^_^|ostensibly male, unsure what that really means|something kinda male?)$') ~ "Male",
+      str_detect(tolower(Gender), '^(f|femail|femake|female|female (cis)|cis female|cis-female/femme|woman)$') ~ "Female",
+      TRUE ~ "Other"
+    )
+  )
+summary(selected)
+
+## Key Descriptive Statistics
+
+summary_stats <- selected %>%
+  select(Age, no_employees) %>%
+  psych::describe()
+knitr::kable(summary_stats)
+```
+
+## What is the proportion of people who sought treatment?
+
+
+```{r proportion-treatment-bar-labeled}
+treatment_counts <- selected %>% count(treatment)
+
+ggplot(treatment_counts, aes(x = treatment, y = n, fill = treatment)) +
+  geom_bar(stat = "identity", width = 0.6) +
+  geom_text(aes(label = n), vjust = -0.3, size = 5) +  # <-- This adds the count above each bar
+  labs(
+    title = "Number of Respondents Who Sought Treatment",
+    x = "Treatment Status",
+    y = "Count",
+    fill = "Treatment"
+  ) +
+  theme_minimal()
+```
+
+## Could company size be a barrier to seeking treatment?
+
+```{r bar-company-treatment}
+ggplot(selected, aes(x = no_employees, fill = treatment)) +
+  geom_bar(position = "fill") +
+  labs(title = "Treatment Likelihood by Company Size: Are Smaller Companies Less Supportive?",
+       x = "Company Size",
+       y = "Proportion Seeking Treatment") +
+  theme_minimal()
+```
+
+## How does work interference relate to treatment?
+
+```{r bar-work-treatment}
+library(ggplot2)
+
+clean_data <- selected %>% filter(!is.na(work_interfere))
+
+ggplot(clean_data, aes(x = work_interfere, fill = treatment)) +
+  geom_bar(position = "fill") +
+  scale_fill_manual(values = c("No" = "#FF6B6B", "Yes" = "#00BFC4")) +
+  labs(
+    title = "Do Employees Seek Help Before Mental Health Affects Work?",
+    subtitle = "Proportion of Treatment by Level of Work Interference",
+    x = "How Often Mental Health Interferes with Work",
+    y = "Proportion of Group",
+    fill = "Sought Treatment"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+```
+
+## Are there meaningful numeric relationships between workplace factors and treatment?
+
+```{r extended-correlation}
+cor_data <- selected %>%
+  mutate(remote = ifelse(remote_work == "Yes", 1, 0)) %>%
+  select(Age, treatment_binary, family_history_binary, remote)
+
+cor_matrix <- cor(na.omit(cor_data))
+
+corrplot(cor_matrix,
+         method = "circle",              
+         type = "upper",                
+         addCoef.col = "black",         
+         tl.col = "black",              
+         tl.srt = 45,                   
+         number.cex = 0.7)
+
+```
+
+**Explanation**: We removed invalid age values and created simplified categories for gender and family history. Binary versions of key variables were also created for easier analysis.
+
+## Does the likelihood of seeking treatment vary by gender?
+
+```{r gender-treatment}
+chisq_table <- table(selected$Gender_clean, selected$treatment)
+chisq_result <- chisq.test(chisq_table)
+chisq_result
+```
+
+```{r gender-plot}
+ggplot(selected, aes(x = Gender_clean, fill = treatment)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Treatment by Gender", x = "Gender", y = "Number of Respondents") +
+  theme_minimal()
+```
+**Interpretation**: This bar chart compares treatment rates by gender. We see that females reported seeking treatment more often than males. "Other" genders had fewer respondents, but a similar tendency to seek support. Gender seems to influence help-seeking behavior, though the difference isn't dramatic.
+
+
+**Explanation**: A Chi-square test checks if treatment-seeking behavior differs by gender. The graph shows clear visual differences. If p \< 0.05, there’s a significant relationship.
+
+## Are people who seek treatment older than those who don’t?
+
+```{r age-treatment}
+age_test <- t.test(Age ~ treatment, data = selected)
+age_test
+```
+
+```{r age-boxplot}
+ggplot(selected, aes(x = treatment, y = Age, fill = treatment)) +
+  geom_boxplot() +
+  labs(title = "Age Distribution by Treatment Status", x = "Treatment", y = "Age") +
+  theme_minimal()
+```
+**Interpretation**: The boxplot shows that people who sought treatment were slightly older on average. While there is some overlap between groups, the T-test confirmed this age difference was statistically significant.
+
+**Explanation**: This T-test checks if the average age differs between those who did and didn’t seek treatment. A p-value under 0.05 indicates the age difference is statistically meaningful.
+
+## Do people with more work interference tend to be older?
+
+```{r anova-test}
+anova_model <- aov(Age ~ work_interfere, data = selected)
+summary(anova_model)
+```
+
+```{r anova-plot}
+ggplot(selected, aes(x = work_interfere, y = Age, fill = work_interfere)) +
+  geom_boxplot() +
+  labs(title = "Age vs. Work Interference", x = "Work Interference", y = "Age") +
+  theme_minimal()
+```
+
+**Interpretation**: This visualization explores whether age influences how much mental health interferes with work. The ANOVA test found no significant difference between age groups, suggesting work interference is felt across all ages.
+
+## Is having a family history of mental illness associated with seeking treatment?
+
+```{r chi-square-family}
+chisq_result_fam <- chisq.test(table(selected$family_history_binary, selected$treatment_binary))
+chisq_result_fam
+```
+
+```{r family-bar}
+ggplot(selected, aes(x = family_history, fill = treatment)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Family Mental Health History vs. Treatment", x = "Family History", y = "Count") +
+  theme_minimal()
+```
+
+**Explanation**: A Chi-square test checks for an association between family history and treatment. Visual inspection supports the findings.
+
+## Are people with access to mental health benefits more likely to seek treatment?
+
+```{r benefit-treatment}
+ggplot(selected, aes(x = benefits, fill = treatment)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Treatment by Access to Benefits", x = "Benefits", y = "Count") +
+  theme_minimal()
+```
+
+**Explanation**: This graph visually suggests that access to benefits is related to treatment decisions.
+
+## What are the strongest workplace or personal predictors of seeking treatment?
+
+```{r logistic-model}
+model <- glm(treatment_binary ~ Age + family_history_binary + remote_work + no_employees + benefits,
+             data = selected, family = binomial)
+summary(model)
+```
+# Create dataframe of logistic regression coefficients
+```{r predictor-impact-plot, echo=TRUE, message=FALSE, warning=FALSE}
+predictor_effects <- data.frame(
+  Predictor = c(
+    "Age", "Family History", "Remote Work (Yes)",
+    "Company Size: 100–500", "Company Size: 26–100", "Company Size: 6–25",
+    "Company Size: 500–1000", "Company Size: >1000",
+    "No Benefits", "Has Benefits"
+  ),
+  Estimate = c(
+    0.014605, 1.608494, -0.087251,
+    -0.204758, -0.102668, -0.768856,
+    -0.320034, -0.081644,
+    -0.466559, 1.040616
+  ),
+  Significant = c(
+    FALSE, TRUE, FALSE,
+    FALSE, FALSE, TRUE,
+    FALSE, FALSE,
+    TRUE, TRUE
+  )
+)
+
+# Assign colors by significance
+predictor_effects$Color <- ifelse(predictor_effects$Significant, "#00BFC4", "#FF6B6B")
+
+# Sort by effect size for better layout
+predictor_effects <- predictor_effects[order(predictor_effects$Estimate), ]
+
+# Plot
+library(ggplot2)
+ggplot(predictor_effects, aes(x = Estimate, y = reorder(Predictor, Estimate), fill = Color)) +
+  geom_col() +
+  scale_fill_identity() +
+  geom_vline(xintercept = 0, color = "gray40", linetype = "dashed") +
+  labs(
+    title = "Logistic Regression: Predictor Impact on Treatment Seeking",
+    x = "Effect Estimate (Log-Odds)",
+    y = "Predictor"
+  ) +
+  theme_minimal() +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+**Interpretation of Results:**
+
+**Family History** — The strongest and most significant predictor.  
+People with a family history of mental illness are over **4.9 times more likely** to seek treatment. (p < 0.001)
+
+**Mental Health Benefits** — Also highly significant.  
+People whose companies **offer mental health benefits** are over **2.8 times more likely** to seek help. (p < 0.001)
+
+*Company Size (6–25 employees)** — Slightly less likely to seek treatment than very large companies (p = 0.03).  
+This may suggest **small companies are a barrier** due to limited resources.
+
+**Age** — Has a very small positive effect, but not statistically significant.
+
+**Remote Work** — No significant impact. Working remotely does **not** increase or decrease likelihood of seeking treatment.
+
+---
+
+**Conclusion**:  
+The two most influential factors are **family history** and **benefits**. These findings support the idea that **organizational support (benefits)** and **personal risk (family history)** matter more than age or workplace setup.
+
+
+**Explanation**: Logistic regression helps us understand how multiple variables together predict treatment. Stars (\*\*\*) indicate statistically significant predictors. The model highlights the importance of benefits and family history.
+
+# Summary of Findings
+
+| Question | Test Used | Result Summary |
+|--------------------------|-------------------|---------------------------|
+| Gender vs. Treatment | Chi-square | Gender has a small but notable effect |
+| Age vs. Treatment | T-test | Older individuals slightly more likely |
+| Work Interference vs. Age | ANOVA | No strong difference across groups |
+| Family History vs. Treatment | Chi-square | Strong relationship |
+| Access to Benefits vs. Treatment | Visual/Logistic | Strong predictor |
+| Predictors of Treatment | Logistic Regression | Family history, benefits are key predictors |
+
+# Final Conclusion
+
+This study found that both personal and workplace factors affect whether tech employees seek mental health treatment. Notably, having mental health benefits and a family history of mental illness were the strongest predictors.
+
+But beyond simply identifying who seeks treatment, the analysis suggests that certain workplace conditions may act as barriers. For example, smaller companies may be less equipped to offer structured support, and employees experiencing high interference at work may not always receive help.
+
+Understanding these barriers is crucial for employers seeking to improve mental health support. The findings highlight areas where companies can take action — such as expanding benefits, improving workplace culture, and identifying signs of interference before it escalates.
+
+
+### Recommendations:
+
+-   Tech companies should prioritize offering mental health benefits.
+-   Encourage openness around mental health to reduce stigma.
+-   Conduct regular mental health assessments to detect at-risk individuals.
+-   Follow-up studies should investigate post-pandemic trends in treatment.
+
+### Limitations:
+
+-   Self-reported data may include bias.
+-   The data is from 2014 and may not reflect current patterns.
+-   Some categories (like gender) were heavily skewed, affecting generalizability.
+
+### Future Work:
+
+-   Compare trends pre- and post-pandemic.
+-   Expand data collection to include more diverse demographics.
+-   Use longitudinal data to assess mental health over time.
